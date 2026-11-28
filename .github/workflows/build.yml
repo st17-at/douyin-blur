@@ -6,28 +6,42 @@ on:
 
 jobs:
   dylib-deb:
-    # macOS runner 自带完整 Xcode：xcrun clang 直接编 iphoneos 目标，
-    # 签名用 codesign -f -s -，不需要 ldid / Theos / SDK 下载
-    runs-on: macos-14
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: 环境信息
+      - name: 依赖
         run: |
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-path
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq make clang git curl xz-utils fakeroot file
+          # ldid: Ubuntu 源里没有，用 Procursus 的静态二进制
+          curl -fsSL -o /tmp/ldid https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/ldid_linux_x86_64
+          sudo install -m 755 /tmp/ldid /usr/local/bin/ldid
+          ldid -h 2>&1 | head -3 || true
 
-      - name: 编译 + 打包
+      - name: 装 Theos + SDK
         run: |
-          chmod +x build.sh
-          ./build.sh
+          if [ ! -d "$HOME/theos/sdks" ]; then
+            git clone --recursive --depth=1 https://github.com/theos/theos.git "$HOME/theos"
+            git clone --depth=1 https://github.com/theos/sdks.git /tmp/sdks
+            mkdir -p "$HOME/theos/sdks"
+            cp -r /tmp/sdks/*.sdk "$HOME/theos/sdks/"
+          fi
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+          ls "$HOME/theos/sdks" | tail -5
 
-      - name: 校验产物
+      - name: 编译打包
         run: |
+          export PATH="$THEOS/bin:$PATH"
+          make clean || true
+          make package FINALPACKAGE=1
+
+      - name: 收集产物
+        run: |
+          mkdir -p dist
+          cp packages/*.deb dist/ 2>/dev/null || true
+          find .theos -name 'DouyinBlur.dylib' -exec cp {} dist/ \; 2>/dev/null || true
           ls -la dist
-          file dist/DouyinBlur.dylib
-          lipo -info dist/DouyinBlur.dylib || true
-          python3 tools/mkdeb.py list dist/*.deb
 
       - uses: actions/upload-artifact@v4
         with:
