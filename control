@@ -1,0 +1,9 @@
+Package: com.yg.douyinblur
+Name: DouyinBlur
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: 抖音后台模糊 —— 切后台自动打码，强度可调，开关就放在抖音设置页
+Maintainer: YG
+Author: YG
+Section: Tweaks
+Depends: mobilesubstrate

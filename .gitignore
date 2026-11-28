@@ -1,0 +1,7 @@
+dist/
+packages/
+.theos/
+obj/
+*.deb
+*.dylib
+__pycache__/

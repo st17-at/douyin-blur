@@ -1,0 +1,53 @@
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  deb:
+    # Ubuntu 跑 Theos 比 macOS runner 便宜 10 倍、启动也快，出的是标准 dpkg 包
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 依赖
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq make clang ldid fakeroot xz-utils
+
+      - name: 缓存 Theos + SDK
+        id: theos-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/theos
+          key: theos-ubuntu-${{ hashFiles('Makefile') }}-v3
+
+      - name: 安装 Theos
+        if: steps.theos-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --recursive --depth=1 https://github.com/theos/theos.git "$HOME/theos"
+          curl -fsSL https://github.com/theos/sdks/archive/master.tar.gz | tar xz -C /tmp
+          mkdir -p "$HOME/theos/sdks"
+          mv /tmp/sdks-master/*.sdk "$HOME/theos/sdks/"
+
+      - name: 编译打包
+        run: |
+          export THEOS="$HOME/theos"
+          export PATH="$THEOS/bin:$PATH"
+          make clean || true
+          make package FINALPACKAGE=1
+
+      - name: 收集产物
+        run: |
+          mkdir -p dist
+          cp packages/*.deb dist/ 2>/dev/null || true
+          find .theos -name 'DouyinBlur.dylib' -exec cp {} dist/ \; 2>/dev/null || true
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DouyinBlur
+          path: dist/*
+          if-no-files-found: error
