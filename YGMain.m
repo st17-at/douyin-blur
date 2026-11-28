@@ -2,11 +2,12 @@
 //  YGMain.m
 //  DouyinBlur
 //
-//  入口。不依赖 Logos / libsubstrate / CydiaSubstrate —— 纯 runtime 打点。
-//  这样：
-//    · Theos 能编（.m 就行，不需要 .xm）
-//    · 原生 xcrun clang 能编（build.sh 走这条路）
-//    · TrollFools / TrollStore 注入时零依赖，不会因为缺 substrate 而白屏
+//  入口。三个约束：
+//    1. 不依赖 Logos / substrate —— 纯 runtime 打点，TrollFools 注入也零依赖
+//    2. 不用 __attribute__((constructor)) 当唯一入口 ——
+//       clang/lld 会把构造函数放进 __TEXT,__init_offsets，
+//       部分 dyld 只认 __DATA,__mod_init_func，会静默不执行
+//    3. 所以主入口是 ObjC +load：只要镜像被加载，runtime 一定调它
 //
 
 #import <UIKit/UIKit.h>
@@ -15,6 +16,7 @@
 #import "YGBlurManager.h"
 #import "YGSettingsInjector.h"
 
+static BOOL YGInstalled = NO;
 static IMP YGOrigLayoutSubviews = NULL;
 
 static void YGLayoutSubviewsHook(UITableView *self, SEL _cmd) {
@@ -24,24 +26,48 @@ static void YGLayoutSubviewsHook(UITableView *self, SEL _cmd) {
     [[YGSettingsInjector shared] inspectTableView:self];
 }
 
-__attribute__((constructor))
-static void YGInit(void) {
-    @autoreleasepool {
-        // 1) 表格布局时嗅探抖音设置页
-        Class tableViewClass = objc_getClass("UITableView");
-        if (tableViewClass) {
-            SEL sel = @selector(layoutSubviews);
-            Method method = class_getInstanceMethod(tableViewClass, sel);
-            if (method) {
-                YGOrigLayoutSubviews = method_setImplementation(method, (IMP)YGLayoutSubviewsHook);
-            }
+static void YGInstall(void) {
+    if (YGInstalled) return;
+    YGInstalled = YES;
+
+    // 1) 表格布局时嗅探抖音设置页
+    Class tableViewClass = objc_getClass("UITableView");
+    if (tableViewClass) {
+        SEL sel = @selector(layoutSubviews);
+        Method method = class_getInstanceMethod(tableViewClass, sel);
+        if (method) {
+            YGOrigLayoutSubviews = method_setImplementation(method, (IMP)YGLayoutSubviewsHook);
         }
+    }
 
-        // 2) 前后台通知
-        [[YGBlurManager shared] installObservers];
+    // 2) 前后台通知
+    [[YGBlurManager shared] installObservers];
 
-        NSLog(@"[DouyinBlur] loaded. enabled=%@ radius=%.0f",
-              [YGBlurManager shared].enabled ? @"YES" : @"NO",
-              [YGBlurManager shared].radius);
+    NSLog(@"[DouyinBlur] installed. enabled=%@ radius=%.0f",
+          [YGBlurManager shared].enabled ? @"YES" : @"NO",
+          [YGBlurManager shared].radius);
+}
+
+#pragma mark - 主入口：+load
+
+@interface YGBootstrap : NSObject
+@end
+
+@implementation YGBootstrap
+
++ (void)load {
+    @autoreleasepool {
+        YGInstall();
+    }
+}
+
+@end
+
+#pragma mark - 兜底：构造函数（万一 +load 没生效）
+
+__attribute__((constructor))
+static void YGConstructor(void) {
+    @autoreleasepool {
+        YGInstall();
     }
 }
