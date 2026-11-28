@@ -25,6 +25,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 import io
@@ -40,9 +41,26 @@ def log(msg):
     print(msg, flush=True)
 
 
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            old_host = urllib.parse.urlsplit(req.full_url).netloc
+            new_host = urllib.parse.urlsplit(newurl).netloc
+            if new_host != old_host:
+                try:
+                    new.remove_header("Authorization")
+                except Exception:  # noqa: BLE001
+                    pass
+                new.unredirected_hdrs.pop("Authorization", None)
+                new.headers.pop("Authorization", None)
+        return new
+
+
 class GH:
     def __init__(self, token):
         self.token = token
+        self.opener = urllib.request.build_opener(_SafeRedirect)
 
     def req(self, method, path, data=None, raw=False, attempts=4):
         """带重试的请求：这条网络链路会 IncompleteRead / 超时，必须自己扛。"""
@@ -63,7 +81,7 @@ class GH:
         for attempt in range(1, attempts + 1):
             request = urllib.request.Request(url, data=body, headers=headers, method=method)
             try:
-                with urllib.request.urlopen(request, timeout=120) as resp:
+                with self.opener.open(request, timeout=120) as resp:
                     payload = resp.read()
                 if raw:
                     return payload
@@ -254,6 +272,8 @@ def main():
     ap.add_argument("--out", default="dist")
     ap.add_argument("--logs", action="store_true", help="失败时打印 job 日志尾部")
     ap.add_argument("--no-wait", action="store_true")
+    ap.add_argument("--last-logs", action="store_true", help="不推送，直接看最近一次 run 的日志")
+    ap.add_argument("--rerun", action="store_true", help="不推送，重跑最近一次 run")
     args = ap.parse_args()
 
     if not args.token:
@@ -267,6 +287,21 @@ def main():
 
     repo = gh.ensure_repo(owner, args.repo, private=not args.public)
     log("==> 仓库: %s" % repo["html_url"])
+
+    if args.last_logs or args.rerun:
+        data = gh.req("GET", "/repos/%s/%s/actions/runs?per_page=5" % (owner, args.repo))
+        runs = data.get("workflow_runs", [])
+        if not runs:
+            log("还没有任何 run")
+            return 1
+        run = runs[0]
+        log("==> 最近 run #%s: %s / %s" % (run["run_number"], run["status"], run.get("conclusion")))
+        if args.rerun:
+            gh.req("POST", "/repos/%s/%s/actions/runs/%s/rerun" % (owner, args.repo, run["id"]))
+            log("已触发重跑")
+            return 0
+        gh.failed_logs(owner, args.repo, run["id"], tail=200)
+        return 0
 
     branch = repo.get("default_branch") or "main"
     log("==> 默认分支: %s" % branch)
