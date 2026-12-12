@@ -13,14 +13,13 @@
 //
 
 #import "YGSettingsInjector.h"
+#import "YGBlurSettingsVC.h"
 #import "YGBlurManager.h"
 #import <objc/runtime.h>
 
 static const void *kYGProxyKey   = &kYGProxyKey;
 static const void *kYGCheckedKey = &kYGCheckedKey;
 
-static NSString *const kYGSettingHeader = @"后台模糊 · YG";
-static NSString *const kYGSettingFooter = @"在抖音设置里调好后立即生效，无需重启。";
 
 #pragma mark - 中转数据源
 
@@ -53,7 +52,7 @@ static NSString *const kYGSettingFooter = @"在抖音设置里调好后立即生
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if ([self yg_isOwnSection:section]) return 2;
+    if ([self yg_isOwnSection:section]) return 1;
 
     id ds = self.originalDataSource;
     if ([ds respondsToSelector:@selector(tableView:numberOfRowsInSection:)]) {
@@ -75,7 +74,7 @@ static NSString *const kYGSettingFooter = @"在抖音设置里调好后立即生
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if ([self yg_isOwnSection:section]) return kYGSettingHeader;
+    if ([self yg_isOwnSection:section]) return @"插件";
 
     id ds = self.originalDataSource;
     if ([ds respondsToSelector:@selector(tableView:titleForHeaderInSection:)]) {
@@ -85,7 +84,7 @@ static NSString *const kYGSettingFooter = @"在抖音设置里调好后立即生
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if ([self yg_isOwnSection:section]) return kYGSettingFooter;
+    if ([self yg_isOwnSection:section]) return nil;
 
     id ds = self.originalDataSource;
     if ([ds respondsToSelector:@selector(tableView:titleForFooterInSection:)]) {
@@ -113,6 +112,7 @@ static NSString *const kYGSettingFooter = @"在抖音设置里调好后立即生
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     if ([self yg_isOwnSection:indexPath.section]) {
         [tableView deselectRowAtIndexPath:indexPath animated:YES];
+        [self yg_pushSettingsFromTableView:tableView];
         return;
     }
 
@@ -169,57 +169,45 @@ static NSString *const kYGSettingFooter = @"在抖音设置里调好后立即生
 #pragma mark 我们自己的两行
 
 - (UITableViewCell *)yg_cellForRow:(NSInteger)row tableView:(UITableView *)tableView {
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1
-                                                   reuseIdentifier:nil];
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    // 跟原生设置页的行一致：左侧标题、右侧当前状态、最右箭头。
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+    cell.textLabel.text = @"后台模糊";
     cell.textLabel.font = [UIFont systemFontOfSize:16.0];
+    cell.textLabel.textColor = [UIColor labelColor];
 
     YGBlurManager *manager = [YGBlurManager shared];
-
-    if (row == 0) {
-        cell.textLabel.text = @"后台模糊";
-
-        UISwitch *sw = [[UISwitch alloc] init];
-        sw.on = manager.enabled;
-        [sw addTarget:self
-                action:@selector(yg_toggleChanged:)
-      forControlEvents:UIControlEventValueChanged];
-        cell.accessoryView = sw;
-
-    } else {
-        cell.textLabel.text = @"模糊强度";
-        cell.detailTextLabel.text = [NSString stringWithFormat:@"%.0f", manager.radius];
-        cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-
-        UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 130, 32)];
-        slider.minimumValue = 0.0;
-        slider.maximumValue = 40.0;
-        slider.value = manager.radius;
-        [slider addTarget:self
-                   action:@selector(yg_sliderChanged:)
-         forControlEvents:UIControlEventValueChanged];
-        cell.accessoryView = slider;
-    }
-
+    cell.detailTextLabel.text = manager.enabled
+        ? [NSString stringWithFormat:@"开 · %.0f", manager.radius]
+        : @"关";
+    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return cell;
 }
 
-- (void)yg_toggleChanged:(UISwitch *)sender {
-    [YGBlurManager shared].enabled = sender.on;
+- (void)yg_pushSettingsFromTableView:(UITableView *)tableView {
+    UIViewController *host = [self yg_viewControllerForTableView:tableView];
+    YGBlurSettingsViewController *page = [[YGBlurSettingsViewController alloc] init];
 
-    // 轻微触感反馈，手感跟系统一致
-    if (@available(iOS 10.0, *)) {
-        UIImpactFeedbackGenerator *gen =
-            [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-        [gen impactOccurred];
+    UINavigationController *nav = host.navigationController;
+    if (nav) {
+        [nav pushViewController:page animated:YES];
+        return;
     }
+
+    // 抖音设置页没有导航控制器时（少见），自己包一层模态推出来。
+    page.modalPresentationStyle = UIModalPresentationPageSheet;
+    UINavigationController *wrapper = [[UINavigationController alloc] initWithRootViewController:page];
+    page.navigationItem.leftBarButtonItem =
+        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+                                                      target:self
+                                                      action:@selector(yg_dismissSettings)];
+    [host presentViewController:wrapper animated:YES completion:nil];
 }
 
-- (void)yg_sliderChanged:(UISlider *)sender {
-    [YGBlurManager shared].radius = sender.value;
-
-    UITableViewCell *cell = [self yg_cellContainingView:sender];
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"%.0f", sender.value];
+- (void)yg_dismissSettings {
+    UIViewController *top = UIApplication.sharedApplication.keyWindow.rootViewController;
+    while (top.presentedViewController) top = top.presentedViewController;
+    [top dismissViewControllerAnimated:YES completion:nil];
 }
 
 - (UITableViewCell *)yg_cellContainingView:(UIView *)view {

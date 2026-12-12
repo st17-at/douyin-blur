@@ -20,6 +20,8 @@ static NSString *const kYGKeyRadius  = @"radius";
 @property (nonatomic, strong) UIWindow *coverWindow;
 @property (nonatomic, strong) UIImageView *coverImageView;
 @property (nonatomic, strong) UIView *dimView;
+/// 预览时缓存的那一帧原图：拖动滑杆只重糊它，不再重复截图。
+@property (nonatomic, strong) UIImage *previewSnapshot;
 @end
 
 @implementation YGBlurManager
@@ -128,32 +130,33 @@ static NSString *const kYGKeyRadius  = @"radius";
     UIWindow *target = [self keyWindow];
     if (!target) return;
 
-    CGSize size = target.bounds.size;
-    if (size.width < 1.0 || size.height < 1.0) return;
+    if (target.bounds.size.width < 1.0 || target.bounds.size.height < 1.0) return;
 
     UIImage *snapshot = [self snapshotOfWindow:target];
     if (!snapshot) return;
 
-    UIImage *blurred = [self blurredImage:snapshot radius:self.radius] ?: snapshot;
+    [self presentCoverInWindow:target image:[self blurredImage:snapshot radius:self.radius] ?: snapshot];
+}
 
+/// 建遮盖层并铺图。window 只用来取尺寸，真正盖的是新窗口。
+- (void)presentCoverInWindow:(UIWindow *)target image:(UIImage *)image {
     UIWindow *cover = [[UIWindow alloc] initWithFrame:target.bounds];
     cover.windowLevel = UIWindowLevelAlert + 1000;
     cover.backgroundColor = [UIColor blackColor];
     cover.opaque = YES;
-    cover.userInteractionEnabled = NO;   // 只做视觉遮挡，不抢事件
+    cover.userInteractionEnabled = NO;   // 只做视觉遮挡，不抢触摸
 
     UIViewController *root = [UIViewController new];
     root.view.backgroundColor = [UIColor blackColor];
     cover.rootViewController = root;
 
-    UIImageView *iv = [[UIImageView alloc] initWithFrame:root.view.bounds];
-    iv.image = blurred;
-    iv.contentMode = UIViewContentModeScaleAspectFill;
-    iv.clipsToBounds = YES;
-    iv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [root.view addSubview:iv];
+    UIImageView *imageView = [[UIImageView alloc] initWithFrame:root.view.bounds];
+    imageView.image = image;
+    imageView.contentMode = UIViewContentModeScaleAspectFill;
+    imageView.clipsToBounds = YES;
+    imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [root.view addSubview:imageView];
 
-    // 轻微压暗，避免高亮画面在缩略图里仍然刺眼
     UIView *dim = [[UIView alloc] initWithFrame:root.view.bounds];
     dim.backgroundColor = [UIColor blackColor];
     dim.alpha = 0.18;
@@ -163,8 +166,48 @@ static NSString *const kYGKeyRadius  = @"radius";
     cover.hidden = NO;
 
     self.coverWindow = cover;
-    self.coverImageView = iv;
+    self.coverImageView = imageView;
     self.dimView = dim;
+}
+
+- (BOOL)isPreviewing {
+    return self.previewSnapshot != nil;
+}
+
+- (void)beginPreview {
+    if (self.coverWindow || self.previewSnapshot) return;
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self beginPreview]; });
+        return;
+    }
+
+    UIWindow *target = [self keyWindow];
+    if (!target) return;
+    UIImage *snapshot = [self snapshotOfWindow:target];
+    if (!snapshot) return;
+
+    self.previewSnapshot = snapshot;
+    UIImage *blurred = [self blurredImage:snapshot radius:self.radius] ?: snapshot;
+    [self presentCoverInWindow:target image:blurred];
+}
+
+- (void)updatePreviewRadius:(CGFloat)radius {
+    if (!self.previewSnapshot || !self.coverImageView) return;
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self updatePreviewRadius:radius]; });
+        return;
+    }
+    UIImage *blurred = [self blurredImage:self.previewSnapshot radius:radius];
+    if (blurred) self.coverImageView.image = blurred;
+}
+
+- (void)endPreview {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self endPreview]; });
+        return;
+    }
+    self.previewSnapshot = nil;
+    [self hideBlurCover];
 }
 
 - (void)hideBlurCover {

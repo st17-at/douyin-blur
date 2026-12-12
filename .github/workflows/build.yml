@@ -42,12 +42,14 @@ jobs:
             -Wl,-platform_version -Wl,ios,15.0,15.0 \
             -install_name /usr/lib/TweakInject/DouyinBlur.dylib \
             -o dist/DouyinBlur.dylib \
-            YGMain.m YGBlurManager.m YGSettingsInjector.m
+            YGMain.m YGBlurManager.m YGSettingsInjector.m YGBlurSettingsVC.m
           file dist/DouyinBlur.dylib
 
       - name: 打 deb
         run: |
-          python3 tools/mkdeb.py build dist/DouyinBlur.dylib --out dist --version 1.0.0
+          VERSION="$(awk -F': *' '$1 == "Version" { print $2; exit }' control)"
+          echo "版本: $VERSION"
+          python3 tools/mkdeb.py build dist/DouyinBlur.dylib --out dist --version "$VERSION"
           ls -la dist
 
       - uses: actions/upload-artifact@v4

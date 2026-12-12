@@ -14,7 +14,7 @@ INSTALL_TARGET_PROCESSES = Aweme
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = DouyinBlur
-DouyinBlur_FILES = YGMain.m YGBlurManager.m YGSettingsInjector.m
+DouyinBlur_FILES = YGMain.m YGBlurManager.m YGSettingsInjector.m YGBlurSettingsVC.m
 DouyinBlur_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
 DouyinBlur_FRAMEWORKS = UIKit Foundation CoreImage QuartzCore
 # 不用 Logos，也就不依赖 substrate；TrollStore 注入同样能跑
