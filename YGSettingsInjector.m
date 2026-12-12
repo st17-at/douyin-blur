@@ -21,6 +21,18 @@ static const void *kYGProxyKey   = &kYGProxyKey;
 static const void *kYGCheckedKey = &kYGCheckedKey;
 
 
+#pragma mark - 宿主控制器
+
+/// 顺着响应链往上找宿主控制器：表格自己、proxy、内容视图都不算。
+static UIViewController *YGViewControllerForTableView(UITableView *tableView) {
+    UIResponder *responder = tableView;
+    while (responder) {
+        if ([responder isKindOfClass:[UIViewController class]]) return (UIViewController *)responder;
+        responder = responder.nextResponder;
+    }
+    return nil;
+}
+
 #pragma mark - 中转数据源
 
 @interface YGTableProxy : NSObject <UITableViewDataSource, UITableViewDelegate>
@@ -185,7 +197,7 @@ static const void *kYGCheckedKey = &kYGCheckedKey;
 }
 
 - (void)yg_pushSettingsFromTableView:(UITableView *)tableView {
-    UIViewController *host = [self yg_viewControllerForTableView:tableView];
+    UIViewController *host = YGViewControllerForTableView(tableView);
     YGBlurSettingsViewController *page = [[YGBlurSettingsViewController alloc] init];
 
     UINavigationController *nav = host.navigationController;
@@ -205,7 +217,15 @@ static const void *kYGCheckedKey = &kYGCheckedKey;
 }
 
 - (void)yg_dismissSettings {
-    UIViewController *top = UIApplication.sharedApplication.keyWindow.rootViewController;
+    UIWindow *window = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *candidate in ((UIWindowScene *)scene).windows) {
+            if (candidate.isKeyWindow) { window = candidate; break; }
+        }
+        if (window) break;
+    }
+    UIViewController *top = window.rootViewController;
     while (top.presentedViewController) top = top.presentedViewController;
     [top dismissViewControllerAnimated:YES completion:nil];
 }
@@ -243,7 +263,7 @@ static const void *kYGCheckedKey = &kYGCheckedKey;
     if (tableView.numberOfSections < 1) return;                      // 数据还没加载完
     if (objc_getAssociatedObject(tableView, kYGCheckedKey)) return; // 已判定不是设置页
 
-    UIViewController *host = [self viewControllerForTableView:tableView];
+    UIViewController *host = YGViewControllerForTableView(tableView);
     if (!host) return;
 
     if (![self isSettingsController:host]) {
@@ -259,16 +279,7 @@ static const void *kYGCheckedKey = &kYGCheckedKey;
 }
 
 /// 顺着响应链往上找宿主控制器
-- (UIViewController *)viewControllerForTableView:(UITableView *)tableView {
-    UIResponder *responder = tableView;
-    while (responder) {
-        if ([responder isKindOfClass:[UIViewController class]]) {
-            return (UIViewController *)responder;
-        }
-        responder = responder.nextResponder;
-    }
-    return nil;
-}
+
 
 - (BOOL)isSettingsController:(UIViewController *)vc {
     // 1) 标题命中
